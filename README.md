@@ -10,7 +10,7 @@ Under the **minimal-closure principle**, this package contains **only** the pure
 
 - **Causal scarcity routing (`LocalRouter`)**: $O(1)$ per-packet scoring combining Lyapunov battery pricing, leaky bounded virtual debt (`ServiceDebt`), two-hop link reliability, bounded-transit TTL margin, and mobile-sink distance envelopes (`bs_position_at` / `_perturbed_sink_path`).
 - **Backoff-governed event trigger (`EventTrigger`)**: Score-error proxy triggering `48`-bit piggybacks or standalone probes with drop-hop-invariant ACK-timeout escalation, segmented exponential backoff, survival gating (`0.15`), and two-tier `<18% / <12%` CH failover alerts.
-- **Non-revoking CH collateral & demand feedback (`RelayCreditLedger`)**: Partitioned `avail` vs. `hold` grant locks with live demand piggybacking (`demand_live_piggyback`), rate-limited overflow hints (`demand_overflow_hint`), idempotent duplicate suppression, and subadditive batch surplus release.
+- **Non-revoking CH collateral & demand feedback (`RelayCreditLedger`)**: Partitioned `avail` vs. `hold` grant locks with 16-bit charged live demand piggybacking (`demand_live_piggyback`), rate-limited overflow hints (`demand_overflow_hint`), idempotent duplicate suppression, and subadditive batch surplus release.
 - **Cache-only BS clustering (`SlowCoordinator`)**: Fragmented MTU-bounded epoch updates and hysteresis-gated $k$-medoid switches over worst-case ACK-derived battery intervals.
 
 ## Requirements & Quick Verification
@@ -43,12 +43,13 @@ Supported CLI options via `run.py` / `experiments/run.py`:
 - `--scenario`: `scarcity` (default), `relay_hotspot`, `mobile_sink`
 - `--channel`: `fading` (default), `ideal`
 - `--ack-delay`: integer rounds $>0$ to enable FIFO queued delayed-ACK mode (default `0`)
+- `--bg-reserve-slots`: protected background reserve horizon in slots (default `16` for `relay_hotspot`, `0` otherwise; $>0$ enables background priority)
 
 Run a Relay Hotspot comparison between demand-aware `CoRe-ET` and equal-share `CoRe-ET-Uniform`:
 
 ```shell
-python3 -B run.py --scenario relay_hotspot --method CoRe-ET --nodes 40 --rounds 120 --seed 7
-python3 -B run.py --scenario relay_hotspot --method CoRe-ET-Uniform --nodes 40 --rounds 120 --seed 7
+python3 -B run.py --scenario relay_hotspot --method CoRe-ET --nodes 40 --rounds 160 --seed 1
+python3 -B run.py --scenario relay_hotspot --method CoRe-ET-Uniform --nodes 40 --rounds 160 --seed 1
 ```
 
 Run the single-packet synthetic mechanism walkthrough directly:

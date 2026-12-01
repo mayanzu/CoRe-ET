@@ -48,6 +48,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--channel", choices=("fading", "ideal"), default="fading", help="Wireless link model")
     parser.add_argument("--ack-delay", type=int, default=0, help="Asynchronous delayed-ACK rounds (>0 enables queue mode)")
+    parser.add_argument(
+        "--bg-reserve-slots",
+        type=int,
+        default=None,
+        help="Protected background reserve horizon in slots (default: 16 for relay_hotspot, 0 otherwise; >0 enables background priority)",
+    )
     parser.add_argument("--output", type=Path, default=None, help="New directory outside the package to write run.json")
     return parser.parse_args()
 
@@ -57,25 +63,31 @@ def _build_scenario(args: argparse.Namespace) -> NetworkScenario:
     async_mode = args.ack_delay > 0
     ack_delay = max(1, args.ack_delay) if async_mode else 1
     if args.scenario == "relay_hotspot":
+        bg_slots = 16 if args.bg_reserve_slots is None else args.bg_reserve_slots
         return NetworkScenario(
             name=f"core_et_relay_hotspot_{args.channel}_{args.nodes}n_{args.rounds}r",
             num_nodes=args.nodes,
             field_size_m=100.0,
-            bs_position=(50.0, 200.0),
-            capacity_j=0.08,
-            initial_j=0.03,
+            bs_position=(50.0, 215.0),
+            capacity_j=0.065,
+            initial_j=0.024,
             total_rounds=args.rounds,
-            arrival_rate=0.25 if args.arrival_rate is None else args.arrival_rate,
-            target_completion=0.92,
-            hotspot_fraction=0.20,
-            hotspot_multiplier=8.0,
+            arrival_rate=0.22 if args.arrival_rate is None else args.arrival_rate,
+            base_energy_per_round=5e-5,
+            harvest_scale_factor=1.7e-2,
+            background_reserve_slots=bg_slots,
+            background_priority=bg_slots > 0,
+            target_completion=0.95,
+            hotspot_fraction=0.15,
+            hotspot_multiplier=11.0,
             hotspot_mode="relay_corridor",
-            corridor_ch_harvest_boost=2.2,
-            hotspot_harvest_boost=1.5,
+            corridor_ch_harvest_boost=2.5,
+            hotspot_harvest_boost=1.6,
             async_queue_mode=async_mode,
             async_ack_delay_rounds=ack_delay,
             channel=ch,
         )
+    bg_slots = 0 if args.bg_reserve_slots is None else args.bg_reserve_slots
     if args.scenario == "mobile_sink":
         return NetworkScenario(
             name=f"core_et_mobile_sink_{args.channel}_{args.nodes}n_{args.rounds}r",
@@ -86,6 +98,8 @@ def _build_scenario(args: argparse.Namespace) -> NetworkScenario:
             initial_j=0.06,
             total_rounds=args.rounds,
             arrival_rate=0.8 if args.arrival_rate is None else args.arrival_rate,
+            background_reserve_slots=bg_slots,
+            background_priority=bg_slots > 0,
             target_completion=0.92,
             mobile_sink_speed_m_per_round=3.0,
             location_beacon_period=10,
@@ -103,6 +117,8 @@ def _build_scenario(args: argparse.Namespace) -> NetworkScenario:
         total_rounds=args.rounds,
         arrival_rate=1.8 if args.arrival_rate is None else args.arrival_rate,
         base_energy_per_round=7e-5,
+        background_reserve_slots=bg_slots,
+        background_priority=bg_slots > 0,
         harvest_scale_factor=3.0e-8,
         target_completion=0.95,
         permanent_death=False,
@@ -132,6 +148,7 @@ def main() -> None:
             "arrival_rate": scenario.arrival_rate,
             "channel": args.channel,
             "ack_delay": args.ack_delay,
+            "bg_reserve_slots": scenario.background_reserve_slots,
             "protocol": asdict(proto),
         },
         "runtime_s": round(elapsed_s, 4),

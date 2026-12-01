@@ -36,6 +36,8 @@ class NetworkScenario:
     arrival_rate: float = 1.5
     data_size_range: tuple[int, int] = (200, 500)
     base_energy_per_round: float = 0.00009
+    background_reserve_slots: int = 0
+    background_priority: bool = False
     harvest_base_per_round: float = 0.00008
     harvest_scale_factor: float = 5e-8
     target_completion: float = 0.92
@@ -190,7 +192,7 @@ def core_et_default_config() -> ProtocolConfig:
     return ProtocolConfig(
         demand_aware_grants=True,
         disable_slow_quotas=True,
-        demand_feedback_bits=0,
+        demand_feedback_bits=16,
         confirm_demand_samples=True,
         bill_sensitivity_per_j=0.0,
         fragmented_topology=True,
@@ -376,6 +378,8 @@ def run_protocol_episode(
 
     reserve = 0.0 if scenario.permanent_death else scenario.reserve_j
     ledgers = {nid: EnergyLedger(scenario.capacity_j, scenario.initial_j, reserve) for nid in node_ids}
+    background_requested_j = 0.0
+    background_escrow_j = scenario.background_reserve_slots * scenario.base_energy_per_round
     debt_decay = cfg.debt_decay
     max_debt = cfg.max_service_debt
     debts = {
@@ -1114,6 +1118,12 @@ def run_protocol_episode(
         for r_ledger in relay_ledgers.values():
             r_ledger.expire(t)
 
+        if scenario.background_priority:
+            for nid in node_ids:
+                if alive_perm[nid]:
+                    background_requested_j += scenario.base_energy_per_round
+                    ledgers[nid].pay_background(scenario.base_energy_per_round, background_escrow_j)
+
         if scenario.cold_start is not None and t == scenario.cold_start[1]:
             nid = node_ids[scenario.cold_start[0]]
             max_ttl = max(cfg.grant_ttl, cfg.slow_period)
@@ -1321,7 +1331,15 @@ def run_protocol_episode(
                     )
                 )
                 in_pb_fallback = t < pb_fallback_until[nid]
-                if in_survival:
+                p_dir = scenario.channel.link_success_prob(_local_bs_distance(nid, t))
+                low_dir_link = (
+                    (not is_ch)
+                    and (not use_credit_quotas)
+                    and (last_rep is not None)
+                    and (p_dir < 0.5)
+                    and (node_known_head[nid] is not None)
+                )
+                if in_survival or low_dir_link:
                     allow_pb_now = has_task
                 else:
                     # Causal backoff: send at most one standalone probe per backoff window on ACK loss;
@@ -1366,10 +1384,14 @@ def run_protocol_episode(
                             trig_cause_score_error += 1
                         sent_or_queued = True
                     else:
-                        # Non-critical standalone report: enforce survival gate + exponential backoff.
-                        if in_survival and (
-                            last_rep is not None and (t - last_gen < 2 * cfg.max_silence_rounds)
-                        ):
+                        # Non-critical standalone report: enforce survival gate, link gate, and exponential backoff.
+                        survival_suppress = (
+                            in_survival
+                            and (last_rep is not None)
+                            and ((not use_credit_quotas) or (t - last_gen < 2 * cfg.max_silence_rounds))
+                        )
+                        low_link_suppress = low_dir_link and (t - last_gen < 4 * cfg.max_silence_rounds)
+                        if survival_suppress or low_link_suppress:
                             trig_suppressed_survival += 1
                             round_trigger_channels[nid] = "none"
                         elif t < standalone_backoff_until[nid]:
@@ -1391,7 +1413,9 @@ def run_protocol_episode(
                             ):
                                 standalone_fail_streak[nid] += 1
                                 healthy_bat = bat_j >= cfg.healthy_backoff_ratio * cap_j
-                                if healthy_bat and in_pb_fallback:
+                                if low_dir_link:
+                                    tau_bo = min(64, 8 * (2 ** (standalone_fail_streak[nid] - 1)))
+                                elif use_credit_quotas and healthy_bat and in_pb_fallback:
                                     tau_bo = min(
                                         cfg.healthy_fallback_backoff_cap,
                                         2 ** (standalone_fail_streak[nid] - 1),
@@ -1926,15 +1950,22 @@ def run_protocol_episode(
                         or not ledgers[nid].can_pay(rm.tx(bits + extra_bits + demand_bits, d_ch))
                     ):
                         demand_sample = None
+                    cur_req = demand_requests.get(nid, 0)
+                    prev_rep = live_demand_reported.get(nid, 0)
                     if (
                         sample_demand
                         and cfg.demand_live_piggyback
                         and demand_sample is None
                         and (outstanding is None or t >= outstanding[1])
-                        and demand_requests.get(nid, 0) > live_demand_reported.get(nid, 0)
+                        and cur_req > prev_rep
+                        and (
+                            prev_rep == 0
+                            or cur_req >= 2 * prev_rep
+                            or offer.remaining_j <= 2.0 * dec.worst_relay_hold_j
+                        )
                         and ledgers[nid].can_pay(rm.tx(bits + extra_bits + demand_bits, d_ch))
                     ):
-                        demand_sample = (t, demand_requests[nid])
+                        demand_sample = (t, cur_req)
                         is_live_demand = True
                     if demand_sample is not None:
                         extra_bits += demand_bits
@@ -2254,10 +2285,11 @@ def run_protocol_episode(
         held_energy_sum += sum(rl.active_held_j() for rl in relay_ledgers.values())
         for nid in active_ids:
             ledger = ledgers[nid]
-            avail_bg = max(0.0, ledger.available_j)
-            bg_paid = min(avail_bg, scenario.base_energy_per_round)
-            if bg_paid > 0.0:
-                ledger.pay(background=bg_paid)
+            if not scenario.background_priority:
+                avail_bg = max(0.0, ledger.available_j)
+                bg_paid = min(avail_bg, scenario.base_energy_per_round)
+                if bg_paid > 0.0:
+                    ledger.pay(background=bg_paid)
             ledger.check_invariant()
             if scenario.permanent_death and ledger.battery_j <= scenario.death_threshold_j:
                 alive_perm[nid] = False
@@ -2432,6 +2464,9 @@ def run_protocol_episode(
 
     return {
         "method": reported_method,
+        **({"background_requested_j": background_requested_j,
+            "background_shortfall_j": max(0.0, background_requested_j - background_energy)}
+           if scenario.background_priority else {}),
         "location_frames_received": location_frames_received,
         "demand_samples_received": demand_samples_received,
         "demand_samples_sent": demand_samples_sent,
