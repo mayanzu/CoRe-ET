@@ -1,0 +1,38 @@
+# Synthetic mechanism illustration, not measured hardware or paper results.
+[radio]
+electronics_j_per_bit = 5e-8
+free_space_j_per_bit_m2 = 1e-11
+multipath_j_per_bit_m4 = 1.3e-15
+aggregation_j_per_bit = 5e-9
+aggregation_ratio = 0.25
+
+[energy]
+capacity_j = 0.05
+source_initial_j = 0.02
+relay_initial_j = 0.03
+reserve_j = 0.002
+
+[control]
+report_bits = 128
+ack_bits = 32
+grant_bits = 96
+max_silence_rounds = 5
+energy_weight_per_j = 1000.0
+margin = 0.01
+score_sensitivity_per_j = 1000.0
+
+[credit]
+source_quota_j = 0.005
+relay_grant_j = 0.004
+expires_round = 5
+reference_gain = 0.3
+initial_reference_j = 0.001
+
+[routing]
+source_bs_distance_m = 150.0
+source_ch_distance_m = 20.0
+ch_bs_distance_m = 90.0
+payload_bits = 300
+energy_scale_j = 0.001
+target_completion = 0.95
+initial_service_debt = 1.0

@@ -1,0 +1,2 @@
+# CoRe-ET runtime and unit tests use the Python 3.12+ standard library only.
+# No third-party packages are required for verify.py, run.py, or unittest.
